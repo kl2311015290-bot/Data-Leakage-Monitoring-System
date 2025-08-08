@@ -5,6 +5,7 @@ from app.utils.regex_map import DATA_TYPE_REGEX_MAP
 from datetime import datetime
 from tools.sherlock_wrapper import run_sherlock
 from tools.leakcheck import check_leakcheck
+from tools.gitleaks_wrapper import run_gitleaks_scan
 import re
 import random
 
@@ -32,7 +33,7 @@ async def start_scan_job(request: ScanRequest) -> int:
             data_type=data_type,
             search_data=request.search_data,
             custom_regex=request.custom_regex,
-            status="queued",
+            status="running",
             created_at=datetime.utcnow()
         )
         scan_id = scan_job.id
@@ -103,20 +104,57 @@ async def start_scan_job(request: ScanRequest) -> int:
                     source_url="https://leakcheck.io"
                 )
         
-        # Simulate other tools
-        for tool in ["gitleaks", "trufflehog", "google_dork", "spiderfoot"]:
+        # Run GitLeaks if type is github_url
+        if data_type == "github_url":
+            print("⚙️ Running GitLeaks on repo URL...")
+            try:
+                gitleaks_results = run_gitleaks_scan(request.search_data)
+                print("✅ GitLeaks result count:", len(gitleaks_results))
+
+                if gitleaks_results:
+                    for finding in gitleaks_results:
+                        models.ScanResult.create(
+                            job_id=scan_id,
+                            tool_name="gitleaks",
+                            result=finding,
+                            confidence=0.9,
+                            severity="high",
+                            result_type="json",
+                            source_url=request.search_data
+                        )
+                    models.ToolStatus.update_status(db, scan_id, "gitleaks", "completed")
+                else:
+                    models.ScanResult.create(
+                        job_id=scan_id,
+                        tool_name="gitleaks",
+                        result={"note": "No secrets found by GitLeaks."},
+                        confidence=0.0,
+                        severity="low",
+                        result_type="text",
+                        source_url=request.search_data
+                    )
+                    models.ToolStatus.update_status(db, scan_id, "gitleaks", "completed")
+
+            except Exception as e:
+                print("❌ GitLeaks error:", str(e))
+                models.ToolStatus.update_status(db, scan_id, "gitleaks", "failed", str(e))
+
+        # Simulate other tools 
+        for tool in ["trufflehog", "google_dork", "spiderfoot"]:
             models.ScanResult.create(
                 job_id=scan_id,
                 tool_name=tool,
                 result={"mock": "Tool ran successfully"},
                 confidence=0.7,
                 severity="low",
-                result_type="url",           # 👈 Sherlock finds URLs
+                result_type="url",
                 source_url=f"https://github.com/{tool}/{tool}"
             )
             models.ToolStatus.update_status(db, scan_id, tool, "completed")
 
         print("✅ Finished scan job logic.")
+        scan_job.status = "completed"
+        db.commit()
         return scan_id
 
     except Exception as e:

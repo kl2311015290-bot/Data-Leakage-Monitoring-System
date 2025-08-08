@@ -30,7 +30,7 @@ backend_data_type_map = {
 "Credit Card Number": "credit_card",
 "IC Number": "ic",
 "API Keys/Tokens": "api_key",
-"Custom Regex": "custom"
+"GitHub Repository URL": "github_url"
   }
 # Reverse map to display correct label in Scan History
 display_name_map = {v: k for k, v in backend_data_type_map.items()}
@@ -130,7 +130,7 @@ if selected == "Scanner":
                 "Credit Card Number",
                 "IC Number",
                 "API Keys/Tokens",
-                "Custom Regex"
+                "GitHub Repository URL"
             ],
              help="Select the type of data you want to scan for leaks. E.g., an email address, username, or IC number."
         )
@@ -159,7 +159,8 @@ if selected == "Scanner":
                 "IP Address": "Check if your IP address is publicly exposed or mentioned.",
                 "Credit Card Number": "Scan for potential credit card leaks (input is masked and protected).",
                 "IC Number": "Monitor Malaysian IC number exposure. Format: xxxxxx-xx-xxxx",
-                "API Keys/Tokens": "Scan public platforms for exposed API keys or secret tokens."
+                "API Keys/Tokens": "Scan public GitHub repositories for exposed secrets using your keyword (e.g., API token).",
+                "GitHub Repository URL": "Scan a public GitHub repository for exposed secrets using GitLeaks. Example: https://github.com/user/repo",
             }
 
             search_data = st.text_area(
@@ -185,7 +186,7 @@ if selected == "Scanner":
                     "Credit Card Number": r"^(?:4[0-9]{12}(?:[0-9]{3})?|5[1-5][0-9]{14}|3[47][0-9]{13})$",
                     "IC Number": r"^\d{6}-\d{2}-\d{4}$",
                     "API Keys/Tokens": r"^[A-Za-z0-9+/=]{20,}$",
-                    "Custom Regex": ""
+                    "GitHub Repository URL": r"^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$"
                 }
      
                 backend_data_type = backend_data_type_map[data_type]
@@ -459,6 +460,38 @@ elif selected == "Scan History":
                                         <b>🔗 Link:</b> <a href="{url}" target="_blank">{url}</a>
                                     </div>
                                     """, unsafe_allow_html=True)
+                        elif tool == "gitleaks" and isinstance(result["data"], list):
+                            if not result["data"]:
+                                st.info("✅ No secrets found.")
+                            else:
+                                for leak in result["data"]:
+                                    repo = leak.get("repository", "Unknown Repo")
+                                    file_path = leak.get("file", "N/A")
+                                    secret = leak.get("string", "[REDACTED]")
+                                    rule = leak.get("rule", "N/A")
+                                    commit = leak.get("commit", "")
+                                    line = leak.get("line", "N/A")
+                                    link = leak.get("repo_link", repo)
+
+                                    st.markdown(f"""
+                                    <div style='border:1px solid #ddd; border-radius:8px; padding:12px; margin-bottom:10px; background-color:#fffbea'>
+                                        <b>🔐 Rule:</b> {rule}<br>
+                                        <b>📁 File:</b> {file_path} @ line {line}<br>
+                                        <b>🔍 Secret:</b> <code>{secret}</code><br>
+                                        <b>🔗 Repository:</b> <a href="{link}" target="_blank">{repo}</a><br>
+                                        <b>🧬 Commit:</b> <a href="{repo}/commit/{commit}" target="_blank">{commit}</a>
+
+                                    </div>
+                                    """, unsafe_allow_html=True)
+                        
+                        elif tool == "gitleaks" and isinstance(result["data"], dict):
+                            if "error" in result["data"]:
+                                st.error(f"❌ Error: {result['data']['error']}")
+                            elif "note" in result["data"]:
+                                st.info(f"ℹ️ {result['data']['note']}")
+                            else:
+                                st.warning("⚠️ Unexpected format in GitLeaks result.")
+        
                         else:
                             if tool == "leakcheck":
                                 if result["data"] == []:
